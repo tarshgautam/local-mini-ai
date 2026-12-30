@@ -1,0 +1,816 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="A 100% browser-based local Mini AI powered by WebLLM and WebGPU. No server, no API keys." />
+  <title>Local Mini AI — Browser WebGPU Chat</title>
+
+  <!-- Load Inter Font from Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- Load Tailwind CSS via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    // Configure Tailwind to use Inter as the default sans-serif font
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          fontFamily: {
+            sans: ['Inter', 'system-ui', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+</head>
+
+<body class="bg-slate-950 text-slate-100 font-sans h-[100dvh] flex flex-col overflow-hidden antialiased selection:bg-blue-500/30 selection:text-blue-200">
+
+  <!-- Toast Notification Container (replaces alert/confirm) -->
+  <div id="toastContainer" class="fixed top-4 right-4 z-50 flex flex-col gap-2 max-w-xs sm:max-w-sm pointer-events-none"></div>
+
+  <!-- Optional Context Banner (e.g. file:// warning or GPU notice) -->
+  <div id="envBanner" class="hidden bg-amber-500/10 border-b border-amber-500/30 px-4 py-2 text-xs sm:text-sm text-amber-200 flex items-center justify-between gap-3">
+    <div class="flex items-center gap-2 min-w-0">
+      <svg class="w-4 h-4 shrink-0 text-amber-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M12 9v3.75m-9.303 3.376c-.866 1.5.217 3.374 1.948 3.374h14.71c1.73 0 2.813-1.874 1.948-3.374L13.949 3.378c-.866-1.5-3.032-1.5-3.898 0L2.697 16.126zM12 15.75h.007v.008H12v-.008z" />
+      </svg>
+      <span id="envBannerText" class="truncate sm:whitespace-normal"></span>
+    </div>
+    <button id="dismissBannerBtn" type="button" class="shrink-0 text-amber-300 hover:text-amber-100 p-1 rounded-lg hover:bg-amber-500/20 transition" aria-label="Dismiss notice">
+      <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+        <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+      </svg>
+    </button>
+  </div>
+
+  <!-- Top Navigation & Model Controls -->
+  <header class="bg-slate-900/90 backdrop-blur border-b border-slate-800 px-3 sm:px-5 py-3 shrink-0">
+    <div class="max-w-5xl mx-auto flex flex-col gap-3">
+      <div class="flex flex-wrap items-center justify-between gap-2.5">
+        <!-- Brand & GPU Badge -->
+        <div class="flex items-center gap-2.5">
+          <div class="w-9 h-9 rounded-xl bg-gradient-to-br from-blue-500 to-indigo-600 flex items-center justify-center shadow-lg shadow-blue-500/20 shrink-0">
+            <svg class="w-5 h-5 text-white" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M9.813 15.904L9 18.75l-.813-2.846a4.5 4.5 0 00-3.09-3.09L2.25 12l2.846-.813a4.5 4.5 0 003.09-3.09L9 5.25l.813 2.846a4.5 4.5 0 003.09 3.09L15.75 12l-2.846.813a4.5 4.5 0 00-3.09 3.09zM18.259 8.715L18 9.75l-.259-1.035a3.375 3.375 0 00-2.455-2.456L14.25 6l1.036-.259a3.375 3.375 0 002.455-2.456L18 2.25l.259 1.035a3.375 3.375 0 002.456 2.456L21.75 6l-1.035.259a3.375 3.375 0 00-2.456 2.456z" />
+            </svg>
+          </div>
+          <div>
+            <div class="flex items-center gap-2">
+              <h1 class="text-sm sm:text-base font-bold tracking-tight text-white">Local Mini AI</h1>
+              <span id="gpuBadge" class="text-[11px] font-medium px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 border border-slate-700">
+                Checking GPU...
+              </span>
+            </div>
+            <p class="text-[11px] text-slate-400 hidden sm:block">100% in-browser WebGPU LLM &bull; Private &amp; Offline after cache</p>
+          </div>
+        </div>
+
+        <!-- Model Picker & Action Buttons -->
+        <div class="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <select id="modelSelect" aria-label="Choose AI Model" class="flex-1 sm:flex-none sm:w-64 bg-slate-800 text-slate-100 border border-slate-700 rounded-xl px-3 py-2 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 transition">
+            <option value="Qwen2.5-0.5B-Instruct-q4f16_1-MLC" data-f16="true">Qwen2.5 0.5B (Fast &amp; Smart, ~300MB)</option>
+            <option value="SmolLM2-360M-Instruct-q4f16_1-MLC" data-f16="true">SmolLM2 360M (Lightest, ~250MB)</option>
+            <option value="Llama-3.2-1B-Instruct-q4f16_1-MLC" data-f16="true">Llama 3.2 1B (Stronger, ~700MB)</option>
+            <option value="Qwen2.5-1.5B-Instruct-q4f16_1-MLC" data-f16="true">Qwen2.5 1.5B (Best Mini, ~1GB)</option>
+            <option value="Qwen2.5-0.5B-Instruct-q4f32_1-MLC" data-f16="false">Qwen2.5 0.5B f32 (Safe GPU Mode)</option>
+            <option value="SmolLM2-360M-Instruct-q4f32_1-MLC" data-f16="false">SmolLM2 360M f32 (Safe GPU Mode)</option>
+          </select>
+
+          <button id="loadBtn" type="button" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed text-white text-xs sm:text-sm font-semibold shadow-sm shadow-blue-600/20 transition flex items-center gap-1.5">
+            <span id="loadBtnText">Load Model</span>
+          </button>
+
+          <button id="newChatBtn" type="button" title="Start a new chat" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white disabled:opacity-40 transition" disabled>
+            <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M16.023 9.348h4.992v-.001M2.985 19.644v-4.992m0 0h4.992m-4.993 0l3.181 3.183a8.25 8.25 0 0013.803-3.7M4.031 9.865a8.25 8.25 0 0113.803-3.7l3.181 3.182m0-4.991v4.99" />
+            </svg>
+          </button>
+
+          <button id="settingsBtn" type="button" title="Model settings" class="p-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-300 hover:text-white transition">
+            <svg class="w-4 h-4 sm:w-5 sm:h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M10.343 3.94c.09-.542.56-.94 1.11-.94h1.093c.55 0 1.02.398 1.11.94l.149.894c.07.424.384.764.78.93.398.164.855.142 1.205-.108l.737-.527a1.125 1.125 0 011.45.12l.773.774c.39.389.44 1.002.12 1.45l-.527.737c-.25.35-.272.806-.107 1.204.165.397.505.71.93.78l.893.15c.543.09.94.56.94 1.109v1.094c0 .55-.397 1.02-.94 1.11l-.893.149c-.425.07-.765.383-.93.78-.165.398-.143.854.107 1.204l.527.738c.32.447.269 1.06-.12 1.45l-.774.773a1.125 1.125 0 01-1.449.12l-.738-.527c-.35-.25-.806-.272-1.203-.107-.397.165-.71.505-.781.929l-.149.894c-.09.542-.56.94-1.11.94h-1.094c-.55 0-1.019-.398-1.11-.94l-.148-.894c-.071-.424-.384-.764-.781-.93-.398-.164-.854-.142-1.204.108l-.738.527c-.447.32-1.06.269-1.45-.12l-.773-.774a1.125 1.125 0 01-.12-1.45l.527-.737c.25-.35.273-.806.108-1.204-.165-.397-.505-.71-.93-.78l-.894-.15c-.542-.09-.94-.56-.94-1.109v-1.094c0-.55.398-1.02.94-1.11l.894-.149c.424-.07.765-.383.93-.78.165-.398.143-.854-.107-1.204l-.527-.738a1.125 1.125 0 01.12-1.45l.773-.773a1.125 1.125 0 011.45-.12l.737.527c.35.25.807.272 1.204.107.397-.165.71-.505.78-.929l.15-.894z" />
+              <path stroke-linecap="round" stroke-linejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Status Bar & Live Progress Indicator -->
+      <div class="flex flex-col gap-1.5">
+        <div class="flex items-center justify-between gap-2 text-xs text-slate-400">
+          <span id="statusText" class="truncate">Pick a model and click Load Model to begin.</span>
+          <span id="speedBadge" class="shrink-0 font-mono text-[11px] text-slate-500"></span>
+        </div>
+        <div id="progressTrack" class="hidden w-full h-1.5 bg-slate-800 rounded-full overflow-hidden">
+          <div id="progressBar" class="h-full bg-gradient-to-r from-blue-500 to-indigo-400 rounded-full transition-all duration-200 w-0"></div>
+        </div>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Chat Area -->
+  <main id="chatContainer" class="flex-1 overflow-y-auto px-3 sm:px-5 py-6">
+    <div id="chatMessages" class="max-w-3xl mx-auto flex flex-col gap-4">
+
+      <!-- Welcome Empty State -->
+      <section id="welcomeState" class="my-auto py-8 sm:py-14 flex flex-col items-center text-center gap-5">
+        <div class="w-14 h-14 rounded-2xl bg-blue-500/10 border border-blue-500/20 flex items-center justify-center text-blue-400">
+          <svg class="w-7 h-7" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M8.625 12a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H8.25m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0H12m4.125 0a.375.375 0 11-.75 0 .375.375 0 01.75 0zm0 0h-.375M21 12c0 4.556-4.03 8.25-9 8.25a9.764 9.764 0 01-2.555-.337A5.972 5.972 0 015.41 20.97a5.969 5.969 0 01-.474-.065 4.48 4.48 0 00.978-2.025c.09-.457-.133-.901-.467-1.226C3.93 16.178 3 14.189 3 12c0-4.556 4.03-8.25 9-8.25s9 3.694 9 8.25z" />
+          </svg>
+        </div>
+        <div class="space-y-1.5 max-w-md">
+          <h2 class="text-xl sm:text-2xl font-bold text-white tracking-tight">Run a Real AI Locally</h2>
+          <p class="text-xs sm:text-sm text-slate-400 leading-relaxed">
+            Click <strong class="text-slate-200">Load Model</strong> above. Weights download once, cache in your browser, and run privately on your GPU.
+          </p>
+        </div>
+
+        <!-- Quick Starter Prompts -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 w-full max-w-xl pt-2">
+          <button type="button" data-prompt="Explain how Java static methods work in 3 simple bullet points." class="starter-btn text-left p-3.5 rounded-xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 transition group">
+            <div class="text-xs font-semibold text-blue-400 mb-0.5">Quick Explain</div>
+            <div class="text-xs text-slate-300 group-hover:text-white">Explain Java static methods in 3 bullets</div>
+          </button>
+          <button type="button" data-prompt="Write a short Java method to check if a number is prime." class="starter-btn text-left p-3.5 rounded-xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 transition group">
+            <div class="text-xs font-semibold text-emerald-400 mb-0.5">Small Code</div>
+            <div class="text-xs text-slate-300 group-hover:text-white">Write a Java prime-number checker</div>
+          </button>
+          <button type="button" data-prompt="Rewrite this sentence to sound professional: 'hey pls check my code its kinda broken thx'" class="starter-btn text-left p-3.5 rounded-xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 transition group">
+            <div class="text-xs font-semibold text-purple-400 mb-0.5">Polish Writing</div>
+            <div class="text-xs text-slate-300 group-hover:text-white">Rewrite a casual message professionally</div>
+          </button>
+          <button type="button" data-prompt="Give me 5 creative names for a tiny local AI project on GitHub." class="starter-btn text-left p-3.5 rounded-xl bg-slate-900 hover:bg-slate-800/90 border border-slate-800 hover:border-slate-700 transition group">
+            <div class="text-xs font-semibold text-amber-400 mb-0.5">Brainstorm</div>
+            <div class="text-xs text-slate-300 group-hover:text-white">5 GitHub repo names for a mini AI</div>
+          </button>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <!-- Composer Footer -->
+  <footer class="bg-slate-900/90 backdrop-blur border-t border-slate-800 px-3 sm:px-5 py-3 shrink-0">
+    <form id="chatForm" class="max-w-3xl mx-auto flex items-end gap-2">
+      <div class="flex-1 relative">
+        <textarea
+          id="promptInput"
+          rows="1"
+          placeholder="Load a model first to start chatting..."
+          disabled
+          class="w-full resize-none max-h-36 bg-slate-800 text-slate-100 placeholder-slate-500 border border-slate-700 rounded-2xl px-4 py-3 text-sm leading-relaxed focus:outline-none focus:ring-2 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed transition"
+        ></textarea>
+      </div>
+
+      <!-- Send Button -->
+      <button id="sendBtn" type="submit" disabled class="p-3 rounded-2xl bg-blue-600 hover:bg-blue-500 active:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-semibold transition shrink-0" aria-label="Send message">
+        <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+          <path stroke-linecap="round" stroke-linejoin="round" d="M6 12L3.269 3.126A59.768 59.768 0 0121.485 12 59.77 59.77 0 013.27 20.876L5.999 12zm0 0h7.5" />
+        </svg>
+      </button>
+
+      <!-- Stop Generation Button (hidden when idle) -->
+      <button id="stopBtn" type="button" class="hidden p-3 rounded-2xl bg-rose-600 hover:bg-rose-500 active:bg-rose-700 text-white font-semibold transition shrink-0" aria-label="Stop generating" title="Stop generating">
+        <svg class="w-5 h-5" fill="currentColor" viewBox="0 0 24 24">
+          <rect x="6" y="6" width="12" height="12" rx="2" />
+        </svg>
+      </button>
+    </form>
+    <p class="max-w-3xl mx-auto text-[11px] text-slate-500 mt-1.5 text-center sm:text-left">
+      Press <kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">Enter</kbd> to send &bull; <kbd class="px-1.5 py-0.5 rounded bg-slate-800 border border-slate-700 text-slate-300">Shift+Enter</kbd> for new line &bull; Mini models can make mistakes.
+    </p>
+  </footer>
+
+  <!-- Settings Modal Overlay -->
+  <div id="settingsModal" class="hidden fixed inset-0 z-40 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4">
+    <div class="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
+      <div class="flex items-center justify-between px-5 py-4 border-b border-slate-800">
+        <h3 class="text-base font-bold text-white">Model Settings</h3>
+        <button id="closeSettingsBtn" type="button" class="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 transition" aria-label="Close settings">
+          <svg class="w-5 h-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
+
+      <div class="p-5 space-y-4 text-sm">
+        <!-- System Prompt -->
+        <div class="space-y-1.5">
+          <label for="systemPromptInput" class="block text-xs font-semibold uppercase tracking-wider text-slate-400">System Prompt</label>
+          <textarea id="systemPromptInput" rows="3" class="w-full bg-slate-800 border border-slate-700 rounded-xl p-3 text-slate-100 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">You are a concise, helpful mini AI assistant. Answer clearly and keep responses focused.</textarea>
+        </div>
+
+        <!-- Temperature Slider -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <label for="tempSlider" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Temperature</label>
+            <span id="tempValue" class="text-xs font-mono text-blue-400">0.7</span>
+          </div>
+          <input id="tempSlider" type="range" min="0" max="1.5" step="0.1" value="0.7" class="w-full accent-blue-500 cursor-pointer" />
+          <p class="text-[11px] text-slate-500">Lower = more factual &amp; focused. Higher = more creative.</p>
+        </div>
+
+        <!-- Max Tokens Slider -->
+        <div class="space-y-1.5">
+          <div class="flex items-center justify-between">
+            <label for="maxTokensSlider" class="text-xs font-semibold uppercase tracking-wider text-slate-400">Max Reply Tokens</label>
+            <span id="maxTokensValue" class="text-xs font-mono text-blue-400">512</span>
+          </div>
+          <input id="maxTokensSlider" type="range" min="64" max="2048" step="64" value="512" class="w-full accent-blue-500 cursor-pointer" />
+        </div>
+      </div>
+
+      <div class="px-5 py-3.5 bg-slate-950/60 border-t border-slate-800 flex items-center justify-end gap-2">
+        <button id="resetSettingsBtn" type="button" class="px-3.5 py-2 rounded-xl text-xs font-medium text-slate-300 hover:text-white hover:bg-slate-800 transition">Reset Defaults</button>
+        <button id="saveSettingsBtn" type="button" class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold transition">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Application Logic (WebLLM ES Module) -->
+  <script type="module">
+    import { CreateMLCEngine } from "https://esm.run/@mlc-ai/web-llm";
+
+    // ================================
+    // DOM References
+    // ================================
+    const modelSelect = document.getElementById("modelSelect");
+    const loadBtn = document.getElementById("loadBtn");
+    const loadBtnText = document.getElementById("loadBtnText");
+    const newChatBtn = document.getElementById("newChatBtn");
+    const settingsBtn = document.getElementById("settingsBtn");
+    const gpuBadge = document.getElementById("gpuBadge");
+    const statusText = document.getElementById("statusText");
+    const speedBadge = document.getElementById("speedBadge");
+    const progressTrack = document.getElementById("progressTrack");
+    const progressBar = document.getElementById("progressBar");
+    const chatContainer = document.getElementById("chatContainer");
+    const chatMessages = document.getElementById("chatMessages");
+    const welcomeState = document.getElementById("welcomeState");
+    const chatForm = document.getElementById("chatForm");
+    const promptInput = document.getElementById("promptInput");
+    const sendBtn = document.getElementById("sendBtn");
+    const stopBtn = document.getElementById("stopBtn");
+    const envBanner = document.getElementById("envBanner");
+    const envBannerText = document.getElementById("envBannerText");
+    const dismissBannerBtn = document.getElementById("dismissBannerBtn");
+    const toastContainer = document.getElementById("toastContainer");
+
+    // Settings Modal DOM References
+    const settingsModal = document.getElementById("settingsModal");
+    const closeSettingsBtn = document.getElementById("closeSettingsBtn");
+    const systemPromptInput = document.getElementById("systemPromptInput");
+    const tempSlider = document.getElementById("tempSlider");
+    const tempValue = document.getElementById("tempValue");
+    const maxTokensSlider = document.getElementById("maxTokensSlider");
+    const maxTokensValue = document.getElementById("maxTokensValue");
+    const resetSettingsBtn = document.getElementById("resetSettingsBtn");
+    const saveSettingsBtn = document.getElementById("saveSettingsBtn");
+
+    // ================================
+    // Application State
+    // ================================
+    const DEFAULT_SETTINGS = {
+      systemPrompt: "You are a concise, helpful mini AI assistant. Answer clearly and keep responses focused.",
+      temperature: 0.7,
+      maxTokens: 512,
+    };
+
+    let settings = { ...DEFAULT_SETTINGS };
+    let engine = null;
+    let loadedModelId = null;
+    let isLoadingModel = false;
+    let isGenerating = false;
+    let gpuSupported = false;
+    let supportsF16 = false;
+    let messages = [{ role: "system", content: settings.systemPrompt }];
+
+    // ================================
+    // Utility: Toast Notifications
+    // ================================
+    function showToast(message, type = "info") {
+      const colors = {
+        info: "bg-slate-800 border-slate-700 text-slate-100",
+        success: "bg-emerald-950/95 border-emerald-700/70 text-emerald-200",
+        error: "bg-rose-950/95 border-rose-700/70 text-rose-200",
+      };
+
+      const toast = document.createElement("div");
+      toast.className = `pointer-events-auto px-4 py-2.5 rounded-xl border text-xs sm:text-sm shadow-xl transition-all duration-200 ${colors[type] || colors.info}`;
+      toast.textContent = message;
+      toastContainer.appendChild(toast);
+
+      setTimeout(() => {
+        toast.classList.add("opacity-0", "translate-y-1");
+        setTimeout(() => toast.remove(), 220);
+      }, 3000);
+    }
+
+    // ================================
+    // Utility: Safe Clipboard Copy (iframe-safe)
+    // ================================
+    function copyTextToClipboard(text) {
+      try {
+        const helper = document.createElement("textarea");
+        helper.value = text;
+        helper.setAttribute("readonly", "");
+        helper.className = "fixed -left-[9999px] top-0 opacity-0";
+        document.body.appendChild(helper);
+        helper.select();
+        const copied = document.execCommand("copy");
+        document.body.removeChild(helper);
+
+        if (copied) {
+          showToast("Copied to clipboard!", "success");
+        } else {
+          showToast("Could not copy text.", "error");
+        }
+      } catch (err) {
+        showToast("Clipboard copy failed.", "error");
+      }
+    }
+
+    // ================================
+    // Utility: Safe Markdown-Lite Renderer
+    // Escapes raw HTML first to prevent XSS, then renders code blocks,
+    // inline code, and bold text cleanly.
+    // ================================
+    function escapeHtml(str) {
+      return str
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function renderFormattedMessage(container, rawText) {
+      container.innerHTML = "";
+      if (!rawText) {
+        container.innerHTML = '<span class="inline-flex gap-1 items-center text-slate-400">Thinking<span class="animate-pulse">...</span></span>';
+        return;
+      }
+
+      // Split text by triple-backtick fenced code blocks
+      const parts = rawText.split(/```(\w*)\n?([\s\S]*?)```/g);
+
+      for (let i = 0; i < parts.length; i++) {
+        if (i % 3 === 0) {
+          // Regular prose segment
+          const prose = parts[i];
+          if (!prose) continue;
+
+          const p = document.createElement("div");
+          p.className = "whitespace-pre-wrap break-words leading-relaxed";
+
+          // Safely escape HTML, then apply inline code and bold formatting
+          let html = escapeHtml(prose);
+          html = html.replace(/`([^`\n]+)`/g, '<code class="px-1.5 py-0.5 rounded-md bg-slate-950/80 border border-slate-700/80 text-blue-300 font-mono text-[12px]">$1</code>');
+          html = html.replace(/\*\*([^*]+)\*\*/g, '<strong class="font-semibold text-white">$1</strong>');
+          p.innerHTML = html;
+          container.appendChild(p);
+        } else if (i % 3 === 1) {
+          // Code block (language at parts[i], code at parts[i + 1])
+          const lang = parts[i] || "code";
+          const codeContent = (parts[i + 1] || "").replace(/\n$/, "");
+          i++; // Skip the code content index on next iteration
+
+          const wrapper = document.createElement("div");
+          wrapper.className = "my-2.5 rounded-xl overflow-hidden border border-slate-700/80 bg-slate-950";
+
+          const bar = document.createElement("div");
+          bar.className = "flex items-center justify-between px-3 py-1.5 bg-slate-900 border-b border-slate-800 text-[11px] text-slate-400";
+
+          const langLabel = document.createElement("span");
+          langLabel.className = "font-mono uppercase tracking-wider";
+          langLabel.textContent = lang;
+
+          const copyBtn = document.createElement("button");
+          copyBtn.type = "button";
+          copyBtn.className = "px-2 py-0.5 rounded-md bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition text-[11px]";
+          copyBtn.textContent = "Copy";
+          copyBtn.addEventListener("click", () => copyTextToClipboard(codeContent));
+
+          bar.appendChild(langLabel);
+          bar.appendChild(copyBtn);
+
+          const pre = document.createElement("pre");
+          pre.className = "p-3 overflow-x-auto text-xs font-mono text-slate-200 leading-relaxed";
+          const codeEl = document.createElement("code");
+          codeEl.textContent = codeContent;
+          pre.appendChild(codeEl);
+
+          wrapper.appendChild(bar);
+          wrapper.appendChild(pre);
+          container.appendChild(wrapper);
+        }
+      }
+    }
+
+    // ================================
+    // UI Helpers: Chat Bubbles & Scroll
+    // ================================
+    function scrollToBottom() {
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+    }
+
+    function createMessageBubble(role, initialText = "") {
+      // Hide welcome screen once conversation starts
+      if (welcomeState && !welcomeState.classList.contains("hidden")) {
+        welcomeState.classList.add("hidden");
+      }
+
+      const row = document.createElement("div");
+      row.className = role === "user" ? "flex justify-end" : "flex justify-start";
+
+      const card = document.createElement("div");
+      card.className = role === "user"
+        ? "max-w-[88%] sm:max-w-[78%] rounded-2xl rounded-br-md bg-blue-600 text-white px-4 py-3 text-sm shadow-md shadow-blue-950/30"
+        : "max-w-[92%] sm:max-w-[82%] rounded-2xl rounded-bl-md bg-slate-900 border border-slate-800 text-slate-200 px-4 py-3 text-sm shadow-md";
+
+      const contentEl = document.createElement("div");
+      if (role === "user") {
+        contentEl.className = "whitespace-pre-wrap break-words leading-relaxed";
+        contentEl.textContent = initialText;
+      } else {
+        renderFormattedMessage(contentEl, initialText);
+      }
+      card.appendChild(contentEl);
+
+      // Add a subtle Copy action footer on assistant messages
+      let copyAction = null;
+      if (role === "assistant") {
+        const footer = document.createElement("div");
+        footer.className = "mt-2 pt-2 border-t border-slate-800/80 flex items-center justify-between gap-3 text-[11px] text-slate-500";
+
+        const metaLabel = document.createElement("span");
+        metaLabel.textContent = loadedModelId ? loadedModelId.split("-Instruct")[0] : "Local AI";
+
+        copyAction = document.createElement("button");
+        copyAction.type = "button";
+        copyAction.className = "hover:text-slate-200 transition px-1.5 py-0.5 rounded-md hover:bg-slate-800";
+        copyAction.textContent = "Copy reply";
+        copyAction.dataset.rawText = initialText;
+        copyAction.addEventListener("click", () => {
+          copyTextToClipboard(copyAction.dataset.rawText || "");
+        });
+
+        footer.appendChild(metaLabel);
+        footer.appendChild(copyAction);
+        card.appendChild(footer);
+      }
+
+      row.appendChild(card);
+      chatMessages.appendChild(row);
+      scrollToBottom();
+
+      return { contentEl, copyAction };
+    }
+
+    function autoResizeTextarea() {
+      promptInput.style.height = "auto";
+      promptInput.style.height = Math.min(promptInput.scrollHeight, 144) + "px";
+    }
+
+    function setComposerState({ ready, generating }) {
+      promptInput.disabled = !ready || generating;
+      sendBtn.disabled = !ready || generating;
+      newChatBtn.disabled = !ready;
+
+      if (generating) {
+        sendBtn.classList.add("hidden");
+        stopBtn.classList.remove("hidden");
+      } else {
+        stopBtn.classList.add("hidden");
+        sendBtn.classList.remove("hidden");
+      }
+
+      if (ready && !generating) {
+        promptInput.placeholder = "Ask anything — summarize, rewrite, explain, or write small code...";
+      } else if (!ready) {
+        promptInput.placeholder = "Load a model first to start chatting...";
+      }
+    }
+
+    // ================================
+    // Environment & WebGPU Pre-Flight Check
+    // ================================
+    async function detectEnvironment() {
+      // Warn if running directly via file:// since browser cache persistence requires HTTP/HTTPS
+      if (window.location.protocol === "file:") {
+        envBannerText.textContent = "Opened via file:// — model caching may reset on refresh. Deploy on GitHub Pages or use localhost for persistent caching.";
+        envBanner.classList.remove("hidden");
+      }
+
+      if (!("gpu" in navigator)) {
+        gpuSupported = false;
+        gpuBadge.textContent = "No WebGPU";
+        gpuBadge.className = "text-[11px] font-medium px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30";
+        statusText.textContent = "WebGPU is not available in this browser. Open in latest Chrome or Edge (desktop).";
+        loadBtn.disabled = true;
+        return;
+      }
+
+      try {
+        const adapter = await navigator.gpu.requestAdapter();
+        if (!adapter) {
+          gpuSupported = false;
+          gpuBadge.textContent = "GPU Unavailable";
+          gpuBadge.className = "text-[11px] font-medium px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30";
+          statusText.textContent = "No compatible WebGPU adapter found. Enable Hardware Acceleration in browser settings.";
+          loadBtn.disabled = true;
+          return;
+        }
+
+        gpuSupported = true;
+        supportsF16 = adapter.features.has("shader-f16");
+
+        if (supportsF16) {
+          gpuBadge.textContent = "WebGPU f16 Ready";
+          gpuBadge.className = "text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30";
+        } else {
+          // Auto-select safe f32 model so GPUs without shader-f16 work immediately
+          gpuBadge.textContent = "WebGPU f32 Mode";
+          gpuBadge.className = "text-[11px] font-medium px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-300 border border-amber-500/30";
+          modelSelect.value = "Qwen2.5-0.5B-Instruct-q4f32_1-MLC";
+          statusText.textContent = "GPU lacks f16 shaders — auto-selected f32 compatibility model.";
+        }
+      } catch (err) {
+        gpuSupported = false;
+        gpuBadge.textContent = "WebGPU Error";
+        gpuBadge.className = "text-[11px] font-medium px-2 py-0.5 rounded-full bg-rose-500/15 text-rose-300 border border-rose-500/30";
+        statusText.textContent = "WebGPU check failed: " + err.message;
+        loadBtn.disabled = true;
+      }
+    }
+
+    // ================================
+    // Model Loading & Switching
+    // ================================
+    async function loadSelectedModel() {
+      if (!gpuSupported || isLoadingModel) return;
+
+      const selectedId = modelSelect.value;
+      const selectedOption = modelSelect.options[modelSelect.selectedIndex];
+
+      // Warn if user manually picks an f16 model on a non-f16 GPU
+      if (selectedOption.dataset.f16 === "true" && !supportsF16) {
+        showToast("Your GPU may not support f16. If loading fails, choose an f32 model.", "info");
+      }
+
+      // If same model is already loaded, notify and return
+      if (engine && loadedModelId === selectedId) {
+        showToast("This model is already loaded and ready.", "info");
+        return;
+      }
+
+      isLoadingModel = true;
+      loadBtn.disabled = true;
+      modelSelect.disabled = true;
+      loadBtnText.textContent = "Loading...";
+      setComposerState({ ready: false, generating: false });
+      speedBadge.textContent = "";
+      progressTrack.classList.remove("hidden");
+      progressBar.style.width = "4%";
+      statusText.textContent = `Starting ${selectedId}...`;
+
+      try {
+        // Safely interrupt and unload previous engine if switching models
+        if (engine) {
+          if (isGenerating) {
+            try { await engine.interruptGenerate(); } catch (_) {}
+          }
+          try { await engine.unload(); } catch (_) {}
+          engine = null;
+          loadedModelId = null;
+        }
+
+        engine = await CreateMLCEngine(selectedId, {
+          initProgressCallback: (report) => {
+            statusText.textContent = report.text || "Loading model...";
+            if (typeof report.progress === "number" && !Number.isNaN(report.progress)) {
+              const pct = Math.max(4, Math.min(100, Math.round(report.progress * 100)));
+              progressBar.style.width = `${pct}%`;
+            }
+          },
+        });
+
+        loadedModelId = selectedId;
+        progressBar.style.width = "100%";
+        statusText.textContent = `Ready — ${selectedId}`;
+        loadBtnText.textContent = "Switch Model";
+        setComposerState({ ready: true, generating: false });
+        showToast(`Loaded ${selectedId.split("-Instruct")[0]}!`, "success");
+        promptInput.focus();
+
+        // Hide progress bar shortly after reaching 100%
+        setTimeout(() => {
+          if (!isLoadingModel) progressTrack.classList.add("hidden");
+        }, 1200);
+      } catch (err) {
+        console.error("WebLLM Load Error:", err);
+        statusText.textContent = "Load failed: " + (err?.message || "Unknown error");
+        loadBtnText.textContent = "Retry Load";
+        progressTrack.classList.add("hidden");
+        showToast("Failed to load model. Try an f32 option if GPU errored.", "error");
+      } finally {
+        isLoadingModel = false;
+        loadBtn.disabled = false;
+        modelSelect.disabled = false;
+      }
+    }
+
+    // ================================
+    // Chat Generation & Streaming
+    // ================================
+    async function sendPrompt(rawPrompt) {
+      const text = rawPrompt.trim();
+      if (!text || !engine || isGenerating || isLoadingModel) return;
+
+      promptInput.value = "";
+      autoResizeTextarea();
+      isGenerating = true;
+      setComposerState({ ready: true, generating: true });
+      speedBadge.textContent = "Generating...";
+
+      createMessageBubble("user", text);
+      messages.push({ role: "user", content: text });
+
+      const { contentEl, copyAction } = createMessageBubble("assistant", "");
+      let fullReply = "";
+      let chunkCount = 0;
+      const startTime = performance.now();
+
+      try {
+        const stream = await engine.chat.completions.create({
+          messages,
+          temperature: settings.temperature,
+          max_tokens: settings.maxTokens,
+          stream: true,
+        });
+
+        for await (const chunk of stream) {
+          const delta = chunk.choices?.[0]?.delta?.content || "";
+          if (delta) {
+            fullReply += delta;
+            chunkCount++;
+            renderFormattedMessage(contentEl, fullReply);
+            if (copyAction) copyAction.dataset.rawText = fullReply;
+            scrollToBottom();
+          }
+        }
+
+        const elapsedSec = Math.max(0.01, (performance.now() - startTime) / 1000);
+        const tokPerSec = (chunkCount / elapsedSec).toFixed(1);
+        speedBadge.textContent = `${chunkCount} tokens • ${tokPerSec} tok/s`;
+
+        if (fullReply.trim()) {
+          messages.push({ role: "assistant", content: fullReply });
+        } else {
+          renderFormattedMessage(contentEl, "(Generation stopped before any output.)");
+        }
+      } catch (err) {
+        console.error("Generation Error:", err);
+        const errMsg = fullReply
+          ? `${fullReply}\n\n[Stopped: ${err?.message || "Interrupted"}]`
+          : `Error: ${err?.message || "Generation failed."}`;
+        renderFormattedMessage(contentEl, errMsg);
+        if (copyAction) copyAction.dataset.rawText = errMsg;
+        speedBadge.textContent = "Stopped";
+      } finally {
+        isGenerating = false;
+        setComposerState({ ready: Boolean(engine), generating: false });
+        promptInput.focus();
+      }
+    }
+
+    async function stopGeneration() {
+      if (!engine || !isGenerating) return;
+      try {
+        await engine.interruptGenerate();
+        showToast("Generation stopped.", "info");
+      } catch (err) {
+        console.error("Interrupt error:", err);
+      }
+    }
+
+    async function resetConversation() {
+      if (isGenerating && engine) {
+        await stopGeneration();
+      }
+      if (engine) {
+        try { await engine.resetChat(); } catch (_) {}
+      }
+
+      messages = [{ role: "system", content: settings.systemPrompt }];
+      speedBadge.textContent = "";
+
+      // Remove all chat bubbles while keeping welcomeState intact
+      Array.from(chatMessages.children).forEach((child) => {
+        if (child !== welcomeState) child.remove();
+      });
+      welcomeState.classList.remove("hidden");
+      showToast("Started a fresh chat.", "success");
+    }
+
+    // ================================
+    // Event Listeners
+    // ================================
+    loadBtn.addEventListener("click", loadSelectedModel);
+    stopBtn.addEventListener("click", stopGeneration);
+    newChatBtn.addEventListener("click", resetConversation);
+
+    dismissBannerBtn.addEventListener("click", () => {
+      envBanner.classList.add("hidden");
+    });
+
+    chatForm.addEventListener("submit", (e) => {
+      e.preventDefault();
+      sendPrompt(promptInput.value);
+    });
+
+    promptInput.addEventListener("input", autoResizeTextarea);
+
+    promptInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        sendPrompt(promptInput.value);
+      }
+    });
+
+    // Starter prompt chips
+    document.querySelectorAll(".starter-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const prompt = btn.getAttribute("data-prompt");
+        if (!engine) {
+          promptInput.value = prompt;
+          autoResizeTextarea();
+          showToast("Click 'Load Model' first, then press Send!", "info");
+          return;
+        }
+        sendPrompt(prompt);
+      });
+    });
+
+    // Settings Modal Controls
+    settingsBtn.addEventListener("click", () => {
+      systemPromptInput.value = settings.systemPrompt;
+      tempSlider.value = settings.temperature;
+      tempValue.textContent = settings.temperature;
+      maxTokensSlider.value = settings.maxTokens;
+      maxTokensValue.textContent = settings.maxTokens;
+      settingsModal.classList.remove("hidden");
+    });
+
+    closeSettingsBtn.addEventListener("click", () => {
+      settingsModal.classList.add("hidden");
+    });
+
+    settingsModal.addEventListener("click", (e) => {
+      if (e.target === settingsModal) {
+        settingsModal.classList.add("hidden");
+      }
+    });
+
+    tempSlider.addEventListener("input", () => {
+      tempValue.textContent = tempSlider.value;
+    });
+
+    maxTokensSlider.addEventListener("input", () => {
+      maxTokensValue.textContent = maxTokensSlider.value;
+    });
+
+    resetSettingsBtn.addEventListener("click", () => {
+      systemPromptInput.value = DEFAULT_SETTINGS.systemPrompt;
+      tempSlider.value = DEFAULT_SETTINGS.temperature;
+      tempValue.textContent = DEFAULT_SETTINGS.temperature;
+      maxTokensSlider.value = DEFAULT_SETTINGS.maxTokens;
+      maxTokensValue.textContent = DEFAULT_SETTINGS.maxTokens;
+    });
+
+    saveSettingsBtn.addEventListener("click", () => {
+      const nextSystem = systemPromptInput.value.trim() || DEFAULT_SETTINGS.systemPrompt;
+      settings.systemPrompt = nextSystem;
+      settings.temperature = parseFloat(tempSlider.value);
+      settings.maxTokens = parseInt(maxTokensSlider.value, 10);
+
+      // Update active system prompt at index 0
+      if (messages.length > 0 && messages[0].role === "system") {
+        messages[0].content = settings.systemPrompt;
+      }
+
+      settingsModal.classList.add("hidden");
+      showToast("Settings saved.", "success");
+    });
+
+    // Run GPU & Environment check on page load
+    detectEnvironment();
+  </script>
+</body>
+</html>
