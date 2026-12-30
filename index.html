@@ -235,7 +235,96 @@
 
   <!-- Application Logic (WebLLM ES Module) -->
   <script type="module">
-    import { CreateMLCEngine } from "https://esm.run/@mlc-ai/web-llm";
+    // ================================
+    // Opaque Preview URL Guard (e.g., about:srcdoc iframes)
+    // Some CDN ES modules construct relative URLs against window.location.href
+    // on load, which throws "Invalid URL" inside about:srcdoc previews.
+    // On normal http/https/file pages (like GitHub Pages), native URL is untouched.
+    // ================================
+    const isOpaquePreview =
+      window.location.protocol === "about:" ||
+      window.location.protocol === "data:" ||
+      window.location.protocol === "blob:";
+
+    if (isOpaquePreview && typeof globalThis.URL === "function") {
+      const NativeURL = globalThis.URL;
+      const fallbackBase =
+        document.baseURI && /^https?:\/\//i.test(document.baseURI)
+          ? document.baseURI
+          : "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm/";
+
+      const canParseUrl = (u, b) => {
+        if (typeof NativeURL.canParse === "function") {
+          return b !== undefined ? NativeURL.canParse(u, b) : NativeURL.canParse(u);
+        }
+        try {
+          if (b !== undefined) new NativeURL(u, b);
+          else new NativeURL(u);
+          return true;
+        } catch {
+          return false;
+        }
+      };
+
+      class SafeURL extends NativeURL {
+        constructor(url, base) {
+          const urlStr = String(url);
+          let resolvedBase = base;
+
+          if (!canParseUrl(urlStr, resolvedBase)) {
+            const hasBase = resolvedBase !== undefined;
+            const baseStr = hasBase ? String(resolvedBase) : "";
+            const isBadBase =
+              hasBase &&
+              (!baseStr || baseStr === "null" || /^(about|blob|data):/i.test(baseStr));
+            const isRelativeOrOpaqueUrl =
+              !hasBase &&
+              (urlStr === "null" ||
+                urlStr === "" ||
+                !/^[a-zA-Z][a-zA-Z\d+\-.]*:/.test(urlStr));
+
+            if (isBadBase || isRelativeOrOpaqueUrl) {
+              resolvedBase = fallbackBase;
+            }
+          }
+
+          if (resolvedBase !== undefined) {
+            super(urlStr, resolvedBase);
+          } else {
+            super(urlStr);
+          }
+        }
+      }
+
+      globalThis.URL = SafeURL;
+      if (typeof window !== "undefined") window.URL = SafeURL;
+    }
+
+    // Lazily load WebLLM on demand so module initialization never blocks the UI
+    let webllmModule = null;
+    async function loadWebLLMModule() {
+      if (webllmModule) return webllmModule;
+
+      const cdnCandidates = [
+        "https://esm.run/@mlc-ai/web-llm",
+        "https://cdn.jsdelivr.net/npm/@mlc-ai/web-llm@0.2.85/+esm",
+      ];
+
+      let lastErr = null;
+      for (const url of cdnCandidates) {
+        try {
+          webllmModule = await import(url);
+          if (webllmModule && typeof webllmModule.CreateMLCEngine === "function") {
+            return webllmModule;
+          }
+        } catch (err) {
+          lastErr = err;
+          console.warn(`Failed loading WebLLM from ${url}:`, err);
+        }
+      }
+
+      throw lastErr || new Error("Unable to load WebLLM runtime from CDN.");
+    }
 
     // ================================
     // DOM References
@@ -502,8 +591,11 @@
     // Environment & WebGPU Pre-Flight Check
     // ================================
     async function detectEnvironment() {
-      // Warn if running directly via file:// since browser cache persistence requires HTTP/HTTPS
-      if (window.location.protocol === "file:") {
+      // Warn if running inside an opaque preview iframe or directly via file://
+      if (isOpaquePreview) {
+        envBannerText.textContent = "Running in an embedded preview sandbox — for full WebGPU performance and persistent model caching, upload index.html to GitHub Pages or open via localhost.";
+        envBanner.classList.remove("hidden");
+      } else if (window.location.protocol === "file:") {
         envBannerText.textContent = "Opened via file:// — model caching may reset on refresh. Deploy on GitHub Pages or use localhost for persistent caching.";
         envBanner.classList.remove("hidden");
       }
@@ -590,6 +682,9 @@
           engine = null;
           loadedModelId = null;
         }
+
+        statusText.textContent = "Loading WebLLM runtime...";
+        const { CreateMLCEngine } = await loadWebLLMModule();
 
         engine = await CreateMLCEngine(selectedId, {
           initProgressCallback: (report) => {
